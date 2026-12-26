@@ -1,4 +1,4 @@
-// The giants: one forms from three, hangs in the sky, falls on the crowd, and jumps away.
+// The giants: one is called, hangs in the sky, falls on the crowd, and jumps away.
 import { springy, speedUp } from './timeline.js';
 
 const LANDED = 3.6, TOP = 16; // he hangs between the buttons, which are at the sides
@@ -21,22 +21,20 @@ export function createGiants(stage, crowd, timeline) {
     clear: () => giants.clear(),
     fit: (w, h) => (size = { w, h }),
 
-    /** The three jump together, spin, and pop into the giant. Takes 0.5 s. */
-    async form(color, ids) {
-      const three = ids.map((id) => Object.assign(crowd.person(id), { air: 1, seated: false }));
-      const middle = { x: three[1].x, y: 0.9, z: three[1].z };
-      await Promise.all(three.map((p, i) => timeline.to(p, { ...middle, turn: 4 + i, size: 0.7 }, 0.2)));
-      ids.forEach(crowd.remove);
-      const giant = { color, ...middle, size: 0.8, turn: 0, wide: 1, tall: 1, face: 'laugh', air: 1, pale: false, beat: 0, hanging: false };
+    /** He pops out of his button at this place and swings up into the sky. Takes 0.35 s. */
+    async call({ x, z }, color) {
+      const giant = { color, x, y: 0, z, size: 0.8, turn: 0, wide: 1, tall: 1, face: 'laugh', air: 1, pale: false, beat: 0, hanging: false };
       giants.add(giant);
-      await timeline.to(giant, { x: 0, ...sky() }, 0.3, springy);
+      await timeline.to(giant, { x: 0, ...sky() }, 0.35, springy);
       giant.hanging = true;
       giant.face = 'calm';
       return giant;
     },
 
-    /** He leans towards the place he looks at. */
-    aim(giant, x) {
+    /** He leans towards the place he looks at, and turns into the shape he will take. */
+    aim(giant, x, color) {
+      if (giant.color !== color) timeline.run(0.2, (k) => (giant.wide = 1 + 0.18 * Math.sin(k * Math.PI)));
+      giant.color = color;
       timeline.to(giant, { x: x * 0.5 }, 0.15);
     },
 
@@ -48,14 +46,6 @@ export function createGiants(stage, crowd, timeline) {
       Object.assign(giant, { wide: 1.35, tall: 0.6, face: 'laugh', air: 0 });
       if (!stage.calm) timeline.freeze(0.06);
       timeline.to(giant, { wide: 1, tall: 1 }, 0.3, springy);
-    },
-
-    /** Two happy hops on the spot. */
-    cheer(giant) {
-      return timeline.run(0.7, (k) => {
-        giant.y = Math.abs(Math.sin(k * Math.PI * 2)) * 0.6;
-        giant.turn = Math.sin(k * Math.PI * 2) * 0.2;
-      });
     },
 
     /** Waves and jumps off the screen. */

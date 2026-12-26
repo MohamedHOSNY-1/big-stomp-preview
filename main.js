@@ -1,57 +1,50 @@
 // Starts everything: the stage, the screens, what is saved, and the clock.
+import { expose } from './dev.js';
 import { createLevel } from './level.js';
 import { LEVELS } from './levels/levels.js';
-import { leavers } from './rules/board.js';
-import { hint, placesFor } from './rules/help.js';
-import { afterLoss, afterWin, load, lossesOn, nextLevel, save } from './rules/progress.js';
+import { placesFor } from './rules/help.js';
 import { createBench } from './scene/bench.js';
 import { createCrowd } from './scene/crowd.js';
 import { createEffects } from './scene/effects.js';
 import { createGiants } from './scene/giant.js';
 import { createPlayer } from './scene/play.js';
-import { cellPosition, createStage } from './scene/stage.js';
+import { createStage } from './scene/stage.js';
 import { createTimeline } from './scene/timeline.js';
 import { createTouch } from './scene/touch.js';
 import { createCurtain } from './screens/curtain.js';
 import { createList } from './screens/list.js';
 import { createPlay } from './screens/play.js';
 import { createStart, drawFriends } from './screens/start.js';
+import { createSaved } from './saved.js';
 import { shell } from './shell.js';
 import { createSound } from './sound/sound.js';
 import * as shapes from './worlds/shapes.js';
 
 const LEVELS_PER_THEME = 5;
+/** Up to this level the hand helps after a while. Later it would give the answer away, so it waits for the second loss. */
+const LEARNING = 3;
 const canvas = document.getElementById('stage'), ui = document.getElementById('ui');
-const storage = (() => {
-  try {
-    return localStorage;
-  } catch {
-    return null; // Forbidden by the browser; load and save cope with it.
-  }
-})();
-
 const stage = createStage(canvas, shapes), timeline = createTimeline(), crowd = createCrowd(stage, shapes);
 const bench = createBench(stage, crowd, timeline), giants = createGiants(stage, crowd, timeline), effects = createEffects(stage, timeline);
-let progress = load(storage);
-const sound = createSound(progress.sound), parts = { stage, crowd, bench, giants, effects, timeline, sound };
-parts.player = createPlayer(parts);
+const saved = createSaved(), sound = createSound(saved.sound), parts = { stage, crowd, bench, giants, effects, timeline, sound };
 
 let screen = 'start', number = 1, level = null, moving = false, clock = 0, ready = 0;
-const keep = (next) => save(storage, (progress = next));
 
 // ---- screens ----
-const start = createStart({ onPlay: () => play(nextLevel(progress, LEVELS.length)), onList: () => go('list') });
+const start = createStart({ onPlay: () => play(saved.next(LEVELS.length)), onList: () => go('list') });
 const list = createList({ total: LEVELS.length, onOpen: (n) => play(n), onBack: () => go('start') });
 const around = createPlay({
   onBack: () => moving || go('start'),
   onSound: () => {
-    keep({ ...progress, sound: !progress.sound });
-    sound.on = progress.sound;
+    sound.on = saved.sound = !saved.sound;
     around.sound(sound.on);
   },
+  onGiant: () => level?.call(),
   onNext: next,
   onAgain: () => play(number),
 });
+parts.power = around.power;
+parts.player = createPlayer(parts);
 const screens = { start, list: list.el, level: around.el };
 ui.append(...Object.values(screens));
 const curtain = createCurtain(ui);
@@ -64,7 +57,7 @@ function go(name) {
   level = null;
   sound.tune(null);
   stage.theme(0);
-  list.update(progress.won);
+  list.update(saved.won);
 }
 
 function open(which, places) {
@@ -78,12 +71,11 @@ function open(which, places) {
   sound.tune('calm');
   level = createLevel({
     level: chosen,
-    places: places ?? (own ? placesFor(chosen.colors, lossesOn(progress, which), chosen.places) : chosen.places),
+    places: places ?? (own ? placesFor(chosen.colors, saved.losses(which), chosen.places) : chosen.places),
     parts,
-    guided: which === 1,
-    onOver(over) {
-      if (own) keep((over === 'won' ? afterWin : afterLoss)(progress, which));
-    },
+    lead: which === 1,
+    patience: own ? patienceFor(which) : Infinity,
+    onOver: (over) => own && saved.over(which, over),
     onWon() {
       if (which === LEVELS.length) giants.parade();
       around.won();
@@ -91,6 +83,8 @@ function open(which, places) {
     onLost: around.lost,
   });
 }
+
+const patienceFor = (n) => (n <= LEARNING ? 6 : saved.losses(n) >= 2 ? 10 : Infinity);
 
 /** Opens a level after a button. The second half of a double tap on the button does not reach the crowd. */
 function play(n) {
@@ -157,26 +151,6 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-// For the checks and for trying things by hand.
 if (new URLSearchParams(location.search).has('dev')) {
-  const state = () => level.state();
-  window.game = {
-    state, open, timeline, stage, shell, sound,
-    screen: () => screen,
-    number: () => number,
-    curtain: curtain.state,
-    where: (cell, height = 0.45) => stage.toScreen({ ...cellPosition(state(), cell), y: height }),
-    cellAt: crowd.cellAt,
-    seat: bench.seat,
-    seatAt: (i) => stage.toScreen(bench.seat(i)),
-    wobbling: bench.wobbling,
-    phase: () => level.phase(),
-    shadow: () => level.shadow(),
-    hand: () => level.hand(),
-    hint: () => hint(state()),
-    leavers: () => leavers(state()),
-    people: crowd.all,
-    person: crowd.person,
-    giants: () => giants.count,
-  };
+  expose({ parts, open, shell, curtain, level: () => level, screen: () => screen, number: () => number });
 }

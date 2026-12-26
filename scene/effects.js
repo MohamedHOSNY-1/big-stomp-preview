@@ -32,14 +32,17 @@ export function createEffects(stage, timeline) {
     /** Dark square where the giant will land; middle is the feet place of the cell in its center. Null hides it. */
     shadow(middle, color) {
       if (!middle) aim = null;
-      else if (aim) timeline.to(aim, { x: middle.x, z: middle.z }, 0.08);
+      else if (aim) {
+        aim.color = color;
+        timeline.to(aim, { x: middle.x, z: middle.z }, 0.08);
+      }
       else aim = { x: middle.x, z: middle.z, color };
     },
 
     landing(place, color, people) {
       rings.push({ ...place, at: 0, color });
       burst(place, 10 + people * 4, 5 + people * 0.4);
-      if (people === 9) burst({ ...place, y: 1 }, 40, 9);
+      if (people >= 9) burst({ ...place, y: 1 }, 40, 9);
     },
 
     confetti() {

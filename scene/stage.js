@@ -35,6 +35,8 @@ export function createStage(canvas, world) {
   let width = 1, height = 1, sharp = 1, cell = 50, left = 0, top = 0, box = { w: 5, h: 5 }, tremble = 0, clock = 0, theme = THEMES[0], paint = null;
 
   const toScreen = ({ x, y, z }) => ({ x: left + x * cell, y: top + (z - y) * cell });
+  /** The place on the ground under a point of the window. */
+  const fromScreen = ({ x, y }) => ({ x: (x - left) / cell, y: 0, z: (y - top) / cell });
 
   function place() {
     width = canvas.clientWidth || 1;
@@ -81,7 +83,7 @@ export function createStage(canvas, world) {
 
   return {
     ctx,
-    toScreen,
+    toScreen, fromScreen,
     get cell() {
       return cell;
     },

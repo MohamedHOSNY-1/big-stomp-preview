@@ -1,6 +1,6 @@
 // Help for the player: more bench places after losses, and the good move the hand shows.
-import { leavers } from './board.js';
-import { drop, tap } from './game.js';
+import { leavers, targets } from './board.js';
+import { FULL, tap } from './game.js';
 
 /** Bench places after this many losses in a row; usual is without any. With 2 per color and one more, a level cannot be lost. */
 export function placesFor(colors, lossesInARow, usual = 5) {
@@ -9,45 +9,53 @@ export function placesFor(colors, lossesInARow, usual = 5) {
 }
 
 const count = (people, color) => people.filter((p) => p.color === color).length;
-const canLeave = (state) => leavers(state).map((cell) => state.cells[cell]);
 
-/** The first item with the highest score; scores are lists compared from left to right. */
-function best(items, score) {
-  let top = null, topScore = null;
-  for (const item of items) {
-    const s = score(item);
-    const i = topScore ? s.findIndex((v, n) => v !== topScore[n]) : 0;
-    if (!topScore || (i >= 0 && s[i] > topScore[i])) [top, topScore] = [item, s];
+/** Who can leave now, the most promising first: a color that can be finished, then one that waits on the bench. */
+export function promising(state) {
+  const cells = leavers(state), free = cells.map((cell) => state.cells[cell]);
+  const worth = (cell) => {
+    const { color } = state.cells[cell], waiting = count(state.bench, color), open = count(free, color);
+    return (waiting + open >= 3 ? 100 : 0) + waiting * 20 + open;
+  };
+  return cells.map((cell) => [cell, worth(cell)]).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+}
+
+/** An order of taps that wins without the giant, or null when none is found within so many tries. */
+export function solve(state, tries = 4000) {
+  const seen = new Set();
+  let left = tries;
+  function go(s) {
+    if (s.over) return s.over === 'won' ? [] : null;
+    const key = s.cells.map((p) => (p ? 1 : 0)).join('') + s.bench.map((p) => p.color).sort().join('');
+    if (seen.has(key) || left-- <= 0) return null;
+    seen.add(key);
+    for (const [cell] of promising(s)) {
+      const rest = go(tap(s, cell).state);
+      if (rest) return [cell, ...rest];
+    }
+    return null;
   }
+  return go({ ...state, charge: -1000 }); // Never ready, so a full bench counts as lost.
+}
+
+/** Where the giant frees most of the bench, and then takes most of the crowd. */
+function goodSpot(state) {
+  let top = null, most = -1;
+  state.cells.forEach((p, cell) => {
+    if (!p) return;
+    const { cells, seats } = targets(state, cell), worth = seats.length * 10 + cells.length;
+    if (worth > most) [top, most] = [cell, worth];
+  });
   return top;
 }
 
-function goodTap(state) {
-  const cells = leavers(state), free = canLeave(state);
-  return best(cells, (cell) => {
-    const { color } = state.cells[cell];
-    return [count(state.bench, color), count(free, color), leavers(tap(state, cell).state).length];
-  });
-}
-
-function goodDrop(state) {
-  const centers = state.cells.map((_, cell) => cell).filter((cell) => {
-    const x = cell % state.w, y = Math.floor(cell / state.w);
-    return x > 0 && y > 0 && x < state.w - 1 && y < state.h - 1;
-  });
-  return best(centers, (cell) => {
-    const after = drop(state, cell);
-    const free = canLeave(after.state);
-    const near = ['r', 'b', 'y', 'g'].map((color) => {
-      const waiting = count(state.bench, color);
-      return waiting + Math.min(3 - waiting, count(free, color));
-    });
-    return [after.state.over === 'won' ? 1 : 0, after.events[0].ids.length + 3 * Math.max(...near)];
-  });
-}
-
-/** A good move now, or null when the level is over. */
-export function hint(state) {
+/** A good move now, or null when the level is over. teach: a first level, so finish one color after the other and show the giant soon. */
+export function hint(state, teach = false) {
   if (state.over) return null;
-  return state.giant ? { kind: 'drop', cell: goodDrop(state) } : { kind: 'tap', cell: goodTap(state) };
+  if (state.giant) return { kind: 'drop', cell: goodSpot(state) };
+  const ready = state.charge >= FULL, him = { kind: 'call', cell: null };
+  if (ready && (teach || state.bench.length >= state.places)) return him;
+  const order = teach ? null : solve(state);
+  if (order) return { kind: 'tap', cell: order[0] };
+  return ready ? him : { kind: 'tap', cell: promising(state)[0][0] };
 }

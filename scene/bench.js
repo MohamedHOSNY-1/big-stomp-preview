@@ -5,6 +5,8 @@ const WIDEST = 7; // more places than this squeeze together
 
 export function createBench(stage, crowd, timeline) {
   const lean = { turn: 0 };
+  /** The last place of everybody who was sent here, also of those who are about to leave as a three. */
+  const spots = new Map();
   let places = 5, order = [], wobbling = false, clock = 0, middle = 4, step = 1;
 
   const seat = (index) => ({ x: (index - (places - 1) / 2) * step, y: 0, z: middle + 0.43 * step });
@@ -20,6 +22,7 @@ export function createBench(stage, crowd, timeline) {
     show(count, w, h) {
       places = count;
       order = [];
+      spots.clear();
       wobbling = false;
       lean.turn = 0;
       step = Math.min(1, Math.min(WIDEST, Math.max(5, w)) / places);
@@ -27,15 +30,21 @@ export function createBench(stage, crowd, timeline) {
     },
 
     /** The place of a person; it can change while they are still on the way. */
-    seatOf: (id) => seat(Math.max(0, order.indexOf(id))),
+    seatOf: (id) => seat(spots.get(id) ?? 0),
 
     /** Who sits here now, in order. Those already sitting slide over. */
     arrange(ids) {
       order = ids;
       ids.forEach((id, i) => {
+        spots.set(id, i);
         const p = crowd.person(id);
         if (p?.seated) timeline.to(p, seat(i), 0.2);
       });
+    },
+
+    /** These have left; the others slide over. */
+    leave(ids) {
+      this.arrange(order.filter((id) => !ids.includes(id)));
     },
 
     /** One place left: the bench wobbles and turns red. */

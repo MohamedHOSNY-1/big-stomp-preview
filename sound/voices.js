@@ -40,10 +40,15 @@ export function squeak(ctx, out, at) {
   tone(ctx, out, at + 0.1, { type: 'triangle', from: 880, to: 560, length: 0.12, loud: 0.16 });
 }
 
-/** Three become a giant. */
+/** Three jump off together. */
 export function pop(ctx, out, at) {
   tone(ctx, out, at, { from: 220, to: 900, length: 0.16, loud: 0.35 });
   tone(ctx, out, at + 0.1, { from: 1047, length: 0.3, loud: 0.12 });
+}
+
+/** The giant is ready, and later he comes. */
+export function ready(ctx, out, at) {
+  [392, 523, 784].forEach((pitch, i) => tone(ctx, out, at + i * 0.09, { type: 'triangle', from: pitch, to: pitch * 1.03, length: 0.3, loud: 0.2 }));
 }
 
 /** The giant falls. */

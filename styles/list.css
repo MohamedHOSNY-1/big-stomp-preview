@@ -1,0 +1,35 @@
+/* The list of levels. */
+.list {
+  pointer-events: auto;
+  overflow-y: auto;
+  touch-action: pan-y;
+  padding: 12px;
+}
+.list .grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, calc(var(--button) * 1.06));
+  justify-content: center;
+  gap: 14px;
+  max-width: calc(var(--button) * 6.6);
+  margin: 18px auto;
+}
+#ui .grid button {
+  width: calc(var(--button) * 1.06);
+  height: calc(var(--button) * 1.06);
+  border-radius: 34%;
+}
+#ui .grid .won {
+  background: #43b85c;
+  color: #fff;
+}
+#ui .grid .now {
+  background: #ffe27a;
+  color: #2b2b3a;
+  animation: breathe 1.4s ease-in-out infinite;
+}
+#ui .grid .later {
+  background: rgba(255, 255, 255, 0.28);
+  color: rgba(255, 255, 255, 0.75);
+  box-shadow: none;
+  cursor: default;
+}

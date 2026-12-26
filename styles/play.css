@@ -1,0 +1,79 @@
+/* Around a level, and the button of the giant. */
+.play > [data-name='back'] {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+}
+.play > [data-name='sound'] {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+.play .number {
+  position: absolute;
+  top: calc(var(--button) + 24px);
+  left: 10px;
+  width: var(--button);
+  text-align: center;
+  text-shadow: 0 3px 0 rgba(40, 20, 90, 0.3);
+}
+.play .end {
+  position: absolute;
+  top: max(20px, 7%);
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+}
+/* One place for the giant, next and again; only one of them shows. */
+.play .end > * {
+  grid-area: 1 / 1;
+}
+/* The button of the giant: gray until he is ready, one part of the ring for each three. */
+#ui .end [data-name='giant'] {
+  background: none;
+  box-shadow: none;
+  animation: none;
+}
+#ui .end [data-name='giant'][hidden] {
+  display: none;
+}
+#ui .end [data-name='giant'] svg {
+  width: 100%;
+  height: 100%;
+}
+.end .rim {
+  fill: rgba(255, 255, 255, 0.95);
+}
+.end .part {
+  fill: none;
+  stroke: #e3dcf7;
+  stroke-width: 11;
+  stroke-linecap: round;
+  transition: stroke 0.2s;
+}
+.end .face {
+  fill: #cfc6ea;
+  transition: fill 0.2s;
+}
+.end [data-charge='1'] .part:nth-of-type(-n + 2),
+.end [data-charge='2'] .part:nth-of-type(-n + 3),
+.end [data-charge='3'] .part {
+  stroke: #ffb92e;
+}
+.end [data-charge='3'] .face {
+  fill: #ffd34d;
+}
+#ui .end [data-name='giant'][data-charge='3'] {
+  animation: breathe 0.7s ease-in-out infinite;
+}
+#ui .end [data-name='again'] {
+  background: #3d8bf2;
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .play .end {
+    top: 50%;
+    left: auto;
+    right: 7%;
+    transform: translateY(-50%);
+  }
+}

@@ -1,0 +1,13 @@
+/* The curtain between two levels. */
+.curtain {
+  position: fixed;
+  inset: -4% 0;
+  transform: translateY(-110%);
+  background: #5b3fd6;
+  border-radius: 0 0 40px 40px;
+  visibility: hidden;
+}
+.curtain.on {
+  visibility: visible;
+  pointer-events: auto;
+}
