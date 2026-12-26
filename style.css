@@ -1,0 +1,231 @@
+/* The look of the page and of the screens on top of the stage. */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  background: #7b5cf5;
+  touch-action: none;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Screens */
+#ui {
+  /* One button: 64 px on phones, more on tablets. */
+  --button: clamp(64px, 12vmin, 104px);
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: #fff;
+  font: 900 calc(var(--button) * 0.44)/1 ui-rounded, 'SF Pro Rounded', 'Baloo 2', Nunito, Roboto, system-ui, sans-serif;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+#ui section {
+  position: absolute;
+  inset: 0;
+}
+#ui [hidden],
+#ui section:not(.on) {
+  display: none;
+}
+#ui button {
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  width: var(--button);
+  height: var(--button);
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: #6a45d8;
+  font: inherit;
+  cursor: pointer;
+  box-shadow: 0 5px 0 rgba(40, 20, 90, 0.2);
+  touch-action: manipulation;
+}
+#ui button:active {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 rgba(40, 20, 90, 0.2);
+}
+#ui button:focus-visible {
+  outline: 4px solid #ffe27a;
+  outline-offset: 3px;
+}
+/* While the curtain moves or is closed, no touch reaches anything. */
+#ui.busy {
+  pointer-events: auto;
+}
+#ui.busy button {
+  pointer-events: none;
+}
+#ui svg {
+  width: 56%;
+  height: 56%;
+}
+
+.start h1 {
+  position: absolute;
+  top: 7%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: min(23vw, 13vh);
+  line-height: 0.92;
+  letter-spacing: 0.01em;
+}
+.start h1 span {
+  display: block;
+}
+.start h1 b {
+  display: inline-block;
+  font-weight: 900;
+  text-shadow: 0 0.06em 0 rgba(40, 20, 90, 0.35);
+}
+.start h1 b:nth-child(odd) {
+  transform: rotate(-5deg);
+}
+.start h1 b:nth-child(even) {
+  transform: rotate(4deg) translateY(0.05em);
+}
+.start h1 b:nth-child(3) {
+  color: #ffe27a;
+}
+.start .row {
+  position: absolute;
+  bottom: 7%;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 22px;
+}
+#ui [data-name='play'],
+#ui .end button {
+  width: calc(var(--button) * 1.75);
+  height: calc(var(--button) * 1.75);
+  background: #43b85c;
+  color: #fff;
+  animation: breathe 1.4s ease-in-out infinite;
+}
+.start .row::before {
+  /* Keeps the play button in the middle. */
+  content: '';
+  width: var(--button);
+}
+@keyframes breathe {
+  50% {
+    transform: scale(1.07);
+  }
+}
+
+.list {
+  pointer-events: auto;
+  overflow-y: auto;
+  touch-action: pan-y;
+  padding: 12px;
+}
+.list .grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, calc(var(--button) * 1.06));
+  justify-content: center;
+  gap: 14px;
+  max-width: calc(var(--button) * 6.6);
+  margin: 18px auto;
+}
+#ui .grid button {
+  width: calc(var(--button) * 1.06);
+  height: calc(var(--button) * 1.06);
+  border-radius: 34%;
+}
+#ui .grid .won {
+  background: #43b85c;
+  color: #fff;
+}
+#ui .grid .now {
+  background: #ffe27a;
+  color: #2b2b3a;
+  animation: breathe 1.4s ease-in-out infinite;
+}
+#ui .grid .later {
+  background: rgba(255, 255, 255, 0.28);
+  color: rgba(255, 255, 255, 0.75);
+  box-shadow: none;
+  cursor: default;
+}
+
+.play > [data-name='back'] {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+}
+.play > [data-name='sound'] {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+.play .number {
+  position: absolute;
+  top: calc(var(--button) + 24px);
+  left: 10px;
+  width: var(--button);
+  text-align: center;
+  text-shadow: 0 3px 0 rgba(40, 20, 90, 0.3);
+}
+.play .end {
+  position: absolute;
+  top: max(20px, 7%);
+  left: 50%;
+  transform: translateX(-50%);
+}
+#ui .end [data-name='again'] {
+  background: #3d8bf2;
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .start h1 {
+    left: 45%;
+    top: 12%;
+    font-size: 24vh;
+  }
+  .start .row {
+    left: 45%;
+  }
+  .play .end {
+    top: 50%;
+    left: auto;
+    right: 7%;
+    transform: translateY(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #ui button {
+    animation: none !important;
+  }
+}
+
+.curtain {
+  position: fixed;
+  inset: -4% 0;
+  transform: translateY(-110%);
+  background: #5b3fd6;
+  border-radius: 0 0 40px 40px;
+  visibility: hidden;
+}
+.curtain.on {
+  visibility: visible;
+  pointer-events: auto;
+}
