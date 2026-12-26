@@ -1,0 +1,722 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Big Stomp: shapes preview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+  * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overflow: hidden; background: #9A62F8; touch-action: none; user-select: none; -webkit-user-select: none; font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif; }
+  #game { position: fixed; inset: 0; margin: auto; width: 100%; height: 100%; display: block; }
+  #bar { position: fixed; top: 10px; left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 14px; color: #fff; font-size: 28px; font-weight: 800; }
+  .theme { width: 34px; height: 34px; border: 3px solid rgba(255,255,255,.55); }
+  .theme.on { border-color: #fff; transform: scale(1.2); }
+  button { border: 0; background: #fff; color: #6A45D8; width: 48px; height: 48px; border-radius: 50%; font: inherit; cursor: pointer; }
+  #end { position: fixed; left: 50%; top: 42%; width: 120px; height: 120px; margin: -60px; font-size: 56px; box-shadow: 0 8px 0 rgba(40,20,90,.2); background: #43B85C; color: #fff; transform: scale(0); transition: transform .3s cubic-bezier(.3,1.7,.5,1); }
+  #end.on { transform: scale(1); }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="bar"><button id="back" aria-label="Level before">&#8249;</button><span id="number">1</span><button id="next" aria-label="Next level">&#8250;</button><button class="theme on" aria-label="Purple"></button><button class="theme" aria-label="Sea"></button><button class="theme" aria-label="Sunset"></button></div>
+<button id="end" aria-label="Go on"></button>
+<script>
+// The grid: who can leave, by which way, and which cells a giant's shadow covers.
+
+const atEdge = ({ w, h }, cell) => {
+  const x = cell % w, y = Math.floor(cell / w);
+  return x === 0 || y === 0 || x === w - 1 || y === h - 1;
+};
+
+/** The cells up, down, left and right of a cell. */
+function beside({ w, h }, cell) {
+  const x = cell % w, y = Math.floor(cell / w), out = [];
+  if (y > 0) out.push(cell - w);
+  if (x > 0) out.push(cell - 1);
+  if (x < w - 1) out.push(cell + 1);
+  if (y < h - 1) out.push(cell + w);
+  return out;
+}
+
+/** The shortest way over empty cells from a person to an edge cell, both included, or null. */
+function wayOut(state, cell) {
+  const from = new Map([[cell, null]]), queue = [cell];
+  for (const at of queue) {
+    if (atEdge(state, at)) {
+      const way = [];
+      for (let c = at; c !== null; c = from.get(c)) way.unshift(c);
+      return way;
+    }
+    for (const next of beside(state, at)) {
+      if (from.has(next) || state.cells[next]) continue;
+      from.set(next, at);
+      queue.push(next);
+    }
+  }
+  return null;
+}
+
+/** The cells of everyone who can leave now, lowest first. Searches inward from the edge once. */
+function leavers(state) {
+  const seen = new Set(), queue = [], out = [];
+  const visit = (cell) => {
+    if (seen.has(cell)) return;
+    seen.add(cell);
+    (state.cells[cell] ? out : queue).push(cell);
+  };
+  for (let cell = 0; cell < state.cells.length; cell++) if (atEdge(state, cell)) visit(cell);
+  for (const cell of queue) beside(state, cell).forEach(visit);
+  return out.sort((a, b) => a - b);
+}
+
+/** The 3 by 3 cells of a giant aimed at this cell, moved so that all of them are on the board. */
+function shadow({ w, h }, cell) {
+  const inside = (v, size) => Math.min(size - 2, Math.max(1, v));
+  const cx = inside(cell % w, w), cy = inside(Math.floor(cell / w), h), out = [];
+  for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) out.push(y * w + x);
+  return out;
+}
+
+// One level: every move takes a state and gives a new state and the list of what happened.
+
+
+function start(level, places = 5) {
+  const w = level.rows[0].length, h = level.rows.length;
+  const cells = [...level.rows.join('')].map((color, id) => (color === '.' ? null : { id, color }));
+  return { w, h, cells, bench: [], places, giant: null, over: null };
+}
+
+const nothing = (state) => ({ state, events: [] });
+const ids = (people) => people.map((p) => p.id);
+const without = (cells, gone) => cells.map((p, cell) => (gone.includes(cell) ? null : p));
+
+/** Sends a person to the bench. Three of a color become a giant, who must be dropped before the next tap. */
+function tap(state, cell) {
+  const person = state.cells[cell];
+  if (state.over || state.giant || !person) return nothing(state);
+  const way = wayOut(state, cell);
+  if (!way) return { state, events: [{ type: 'blocked', id: person.id, cell }] };
+
+  const bench = [...state.bench];
+  const last = bench.findLastIndex((p) => p.color === person.color);
+  bench.splice(last < 0 ? bench.length : last + 1, 0, person);
+  const next = { ...state, cells: without(state.cells, [cell]), bench };
+  const events = [{ type: 'left', id: person.id, cell, way, bench: ids(bench) }];
+
+  const same = bench.filter((p) => p.color === person.color);
+  if (same.length === 3) {
+    next.bench = bench.filter((p) => p.color !== person.color);
+    next.giant = person.color;
+    events.push({ type: 'matched', color: person.color, ids: ids(same), bench: ids(next.bench) });
+  }
+  return finish(next, events);
+}
+
+/** Lands the waiting giant. */
+function drop(state, cell) {
+  if (state.over || !state.giant) return nothing(state);
+  const cells = shadow(state, cell);
+  const hit = cells.map((c) => state.cells[c]).filter(Boolean);
+  const next = { ...state, cells: without(state.cells, cells), giant: null };
+  return finish(next, [{ type: 'stomped', color: state.giant, cells, ids: ids(hit) }]);
+}
+
+/** Winning comes first: an empty crowd wins even with a full bench. */
+function finish(state, events) {
+  if (state.cells.every((p) => !p)) {
+    events.push({ type: 'won', dance: state.giant });
+    return { state: { ...state, giant: null, over: 'won' }, events };
+  }
+  if (!state.giant && state.bench.length >= state.places) {
+    events.push({ type: 'lost' });
+    return { state: { ...state, over: 'lost' }, events };
+  }
+  return { state, events };
+}
+
+// The levels, written by tools/levels.mjs. Do not change by hand. casual: the part of games a casual player wins.
+const LEVELS = [
+  // 1
+  {
+    rows: [
+      'rrr',
+      'bbr',
+      'bbr',
+      'bbr',
+    ],
+    colors: 2,
+    casual: 1,
+  },
+  // 2
+  {
+    rows: [
+      'brbr',
+      'rbrb',
+      'rrrb',
+      'brbb',
+    ],
+    colors: 2,
+    casual: 1,
+  },
+  // 3
+  {
+    rows: [
+      'brbbb',
+      'rrbbb',
+      'rrrbb',
+      'brrrb',
+      'rrrbr',
+    ],
+    colors: 2,
+    casual: 1,
+  },
+  // 4
+  {
+    rows: [
+      'rryrb',
+      'brrrb',
+      'ybyry',
+      'bbbyy',
+    ],
+    colors: 3,
+    casual: 0.91,
+  },
+  // 5
+  {
+    rows: [
+      'yybyyy',
+      'rryybb',
+      'bbrrbr',
+      'yryrbb',
+      'brrbyr',
+    ],
+    colors: 3,
+    casual: 0.88,
+  },
+  // 6
+  {
+    rows: [
+      'rrrby',
+      'brrrr',
+      'yrbby',
+      'ybyyy',
+      'rybbb',
+    ],
+    colors: 3,
+    casual: 0.86,
+  },
+  // 7
+  {
+    rows: [
+      'bryybr',
+      'rrbbry',
+      'yyyyyb',
+      'rybrbr',
+      'byryrr',
+      'yrbbbb',
+    ],
+    colors: 3,
+    casual: 0.84,
+  },
+  // 8
+  {
+    rows: [
+      'gbgybb',
+      'gyrryr',
+      'ryrbyy',
+      'ggbbrr',
+      'bgrybg',
+    ],
+    colors: 4,
+    casual: 0.75,
+  },
+  // 9
+  {
+    rows: [
+      'grgygg',
+      'brbbgy',
+      'ybyryr',
+      'ybbbgy',
+      'gryrbb',
+      'brbgrg',
+      'yrryrg',
+    ],
+    colors: 4,
+    casual: 0.72,
+  },
+  // 10
+  {
+    rows: [
+      'gyrgrr',
+      'rggygr',
+      'bygbgb',
+      'rbbygy',
+      'rgyrbb',
+      'yybyrb',
+    ],
+    colors: 4,
+    casual: 0.68,
+  },
+  // 11
+  {
+    rows: [
+      '.yb.bb.',
+      'rrrrbyb',
+      'bybyyyy',
+      '.rrbyb.',
+      '..rrr..',
+      '...y...',
+    ],
+    colors: 3,
+    casual: 0.88,
+  },
+  // 12
+  {
+    rows: [
+      'brbbyy',
+      'ryyryy',
+      'rb..yy',
+      'yy..rb',
+      'brrbbr',
+      'bbrrrb',
+    ],
+    colors: 3,
+    casual: 0.9,
+  },
+  // 13
+  {
+    rows: [
+      '...b...',
+      '..rgr..',
+      'yyyggbg',
+      '.gbyyr.',
+      '.grrrb.',
+      '.by.by.',
+      '.r...b.',
+    ],
+    colors: 4,
+    casual: 0.75,
+  },
+  // 14
+  {
+    rows: [
+      '...r...',
+      '..bgy..',
+      '.ryyby.',
+      'rgrggbr',
+      '..rgb..',
+      '..bby..',
+    ],
+    colors: 4,
+    casual: 0.7,
+  },
+  // 15
+  {
+    rows: [
+      'rbgyr',
+      'yrrry',
+      'yrrgb',
+      'gggyb',
+      'gybbb',
+    ],
+    colors: 4,
+    casual: 0.63,
+  },
+  // 16
+  {
+    rows: [
+      '.yy.yb.',
+      'rrrbryy',
+      'yyyrrbb',
+      '.bbrrr.',
+      '..byb..',
+      '...b...',
+    ],
+    colors: 3,
+    casual: 0.92,
+  },
+  // 17
+  {
+    rows: [
+      '...y...',
+      '..rby..',
+      '.rbrbr.',
+      'byrbbyr',
+      '..ybr..',
+      '..yry..',
+    ],
+    colors: 3,
+    casual: 0.88,
+  },
+  // 18
+  {
+    rows: [
+      'rgybgb',
+      'yrgbrb',
+      'yy..bb',
+      'rg..rg',
+      'yrrggb',
+      'yrgyyb',
+    ],
+    colors: 4,
+    casual: 0.78,
+  },
+  // 19
+  {
+    rows: [
+      '...g...',
+      '..ryg..',
+      'yrbgryb',
+      '.ybryg.',
+      '.grbby.',
+      '.gb.by.',
+      '.r...r.',
+    ],
+    colors: 4,
+    casual: 0.68,
+  },
+  // 20
+  {
+    rows: [
+      'yrggyrb',
+      'byygyry',
+      'gybybrr',
+      'yrbrybr',
+      'yrbggrg',
+      'brbgbgg',
+      'gyrbbgr',
+    ],
+    colors: 4,
+    casual: 0.6,
+  },
+];
+
+// Movement over time. The game loop calls update; everything that moves waits on the promises given here.
+
+const straight = (k) => k;
+const smooth = (k) => k * k * (3 - 2 * k);
+const speedUp = (k) => k * k;
+const slowDown = (k) => 1 - (1 - k) ** 2;
+/** Goes a little too far and comes back. */
+const springy = (k) => 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2;
+
+const LONGEST = 0.05;
+
+function createTimeline() {
+  const jobs = new Set();
+  let frozen = 0;
+
+  /** Calls step(k) with k from 0 to 1 over this time. */
+  const run = (seconds, step, ease = straight) =>
+    new Promise((resolve) => jobs.add({ at: 0, seconds, step, ease, resolve }));
+
+  return {
+    speed: 1,
+    run,
+    wait: (seconds) => run(seconds, () => {}),
+
+    /** Moves the numbers of a thing to these values. A newer movement of the same number takes over. */
+    to(target, props, seconds, ease = smooth) {
+      const from = {};
+      for (const key of Object.keys(props)) from[key] = target[key];
+      for (const job of jobs) if (job.target === target) for (const key of Object.keys(props)) delete job.from[key];
+      const end = run(seconds, (k) => {
+        for (const key of Object.keys(from)) target[key] = k === 1 ? props[key] : from[key] + (props[key] - from[key]) * k;
+      }, ease);
+      Object.assign([...jobs].at(-1), { target, from });
+      return end;
+    },
+
+    /** Everything stands still for a moment, to give a landing its weight. */
+    freeze(seconds) {
+      frozen = seconds;
+    },
+
+    /** Forgets all movements; what waited for them never goes on. */
+    clear() {
+      jobs.clear();
+      frozen = 0;
+    },
+
+    /** A long gap, like a locked phone, counts as one short step. */
+    update(dt) {
+      let step = Math.min(dt, LONGEST) * this.speed;
+      const still = Math.min(frozen, step);
+      frozen -= still;
+      step -= still;
+      if (step <= 1e-9) return;
+      for (const job of [...jobs]) {
+        if (!jobs.has(job)) continue;
+        job.at += step;
+        const k = Math.min(1, job.at / job.seconds);
+        job.step(k === 1 ? 1 : job.ease(k), k);
+        if (k < 1) continue;
+        jobs.delete(job);
+        job.resolve();
+      }
+    },
+  };
+}
+
+// ---- the preview itself: shapes, movement, touches ----
+const COLOR = { r: '#F0524A', b: '#3D8BF2', y: '#FFC83D', g: '#43B85C' }, INK = '#2B2B3A';
+const PALE = { r: '#F6C3C3', b: '#B9D3F8', y: '#F8E5B4', g: '#BBE0C8' }, PALE_INK = '#8C90A6';
+const DARK = { r: '#C4332E', b: '#1F66C9', y: '#E79A12', g: '#25873F' }, PALE_DARK = { r: '#E3A5A5', b: '#94B6E6', y: '#E3CB8D', g: '#97C7A8' };
+const THEMES = [
+  { top: '#7B5CF5', low: '#C86BFA', slot: '#EDE6FF', dot: '#8F63F7' },
+  { top: '#19B5D8', low: '#8CEBC6', slot: '#DDF6F4', dot: '#2CC3D0' },
+  { top: '#FF7A93', low: '#FFC46B', slot: '#FFECE0', dot: '#FF8F86' },
+];
+let theme = THEMES[0], bits = [], rings = [];
+const canvas = document.getElementById('game'), c = canvas.getContext('2d'), end = document.getElementById('end');
+const line = createTimeline();
+let number = 4, state, actors, giant, aim, phase, places, W, H, S, ox, oy, shake = 0, clock = 0, run = 0, order = [];
+
+function layout() {
+  const d = Math.min(2, devicePixelRatio || 1);
+  W = canvas.clientWidth; H = canvas.clientHeight;
+  canvas.width = W * d; canvas.height = H * d;
+  c.setTransform(d, 0, 0, d, 0, 0);
+  if (!state) return;
+  S = Math.min(W / (Math.max(state.w, 5) + 0.7), (H * 0.66) / (state.h + 2.1), 92);
+  ox = W / 2 - ((state.w - 1) / 2) * S;
+  oy = H - (state.h + 1.6) * S;
+}
+const seat = (i) => ({ x: (state.w - 1) / 2 + i - (places - 1) / 2, y: state.h + 0.62 });
+const spot = (cell) => ({ x: cell % state.w, y: Math.floor(cell / state.w) });
+const skyPlace = () => ({ x: (state.w - 1) / 2, y: ((70 + (oy - 0.5 * S)) / 2 - oy) / S });
+const skySize = () => Math.max(1.6, Math.min(3, (oy - 0.5 * S - 80) / S));
+
+function shape(k, pale) {
+  c.fillStyle = c.strokeStyle = (pale ? PALE : COLOR)[k];
+  c.lineJoin = 'round'; c.lineWidth = 0.16;
+  c.beginPath();
+  path(k);
+  c.closePath(); c.fill(); c.stroke();
+}
+function path(k) {
+  if (k === 'r') c.arc(0, 0, 0.32, 0, 7);
+  if (k === 'b') c.rect(-0.27, -0.27, 0.54, 0.54);
+  if (k === 'y') { c.moveTo(0, -0.34); c.lineTo(0.34, 0.26); c.lineTo(-0.34, 0.26); }
+  if (k === 'g') for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 0.21 : 0.37; c.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+}
+function face(k, mood, pale, blink) {
+  const y = k === 'y' ? 0.07 : -0.03;
+  if (!pale) for (const s of [-1, 1]) { c.beginPath(); c.ellipse(s * 0.22, y + 0.1, 0.052, 0.035, 0, 0, 7); c.fillStyle = k === 'r' ? '#FF9C93' : '#FF7F8A'; c.globalAlpha *= 0.75; c.fill(); c.globalAlpha /= 0.75; }
+  c.fillStyle = c.strokeStyle = pale ? PALE_INK : INK; c.lineWidth = 0.042; c.lineCap = 'round';
+  for (const s of [-1, 1]) {
+    c.beginPath();
+    if (mood === 'laugh') { c.arc(s * 0.14, y + 0.02, 0.055, Math.PI * 1.1, Math.PI * 1.9); c.stroke(); }
+    else if (blink && mood === 'calm') { c.moveTo(s * 0.14 - 0.05, y); c.lineTo(s * 0.14 + 0.05, y); c.stroke(); }
+    else {
+      const r = mood === 'wide' ? 0.085 : 0.066, up = y - (mood === 'wide' ? 0.03 : 0);
+      c.arc(s * 0.14, up, r, 0, 7); c.fill();
+      c.beginPath(); c.arc(s * 0.14 + r * 0.3, up - r * 0.35, r * 0.34, 0, 7); c.fillStyle = '#fff'; c.fill(); c.fillStyle = pale ? PALE_INK : INK;
+    }
+  }
+  c.beginPath();
+  if (mood === 'laugh') { c.arc(0, y + 0.07, 0.1, 0, Math.PI); c.closePath(); c.fill(); }
+  else if (mood === 'wide') { c.arc(0, y + 0.13, 0.04, 0, 7); c.fill(); }
+  else { c.arc(0, y + 0.07, 0.09, 0.3, Math.PI - 0.3); c.stroke(); }
+}
+/** Short arms and legs. lift: 0 arms hang, 1 arms up. step: how the legs swing. */
+function limbs(a, lift, step) {
+  const wide = { r: 0.38, b: 0.33, y: 0.25, g: 0.33 }[a.color], low = { r: 0.36, b: 0.32, y: 0.32, g: 0.26 }[a.color];
+  c.strokeStyle = (a.pale ? PALE_DARK : DARK)[a.color]; c.lineWidth = 0.085; c.lineCap = c.lineJoin = 'round';
+  for (const s of [-1, 1]) {
+    c.beginPath(); c.moveTo(s * wide * 0.85, 0.08); c.lineTo(s * (wide + 0.13), 0.08 + 0.15 - lift * 0.36); c.stroke();
+    c.beginPath(); c.moveTo(s * 0.13, low); c.lineTo(s * 0.13 + step * s * 0.05, 0.5); c.lineTo(s * 0.21 + step * s * 0.05, 0.5); c.stroke();
+  }
+}
+function drawOne(a) {
+  c.save();
+  c.translate(ox + a.x * S, oy + a.y * S);
+  c.scale(S * a.size, S * a.size);
+  c.translate(0, 0.4); c.scale(a.wide, a.tall); c.translate(0, -0.4);
+  c.rotate(a.turn);
+  c.globalAlpha = a.alpha;
+  c.scale(0.86, 0.86);
+  const glad = a.mood === 'laugh', wave = Math.sin(clock * 14 + a.beat);
+  limbs(a, glad ? 0.9 + wave * 0.25 : a.mood === 'wide' ? 1 : a.free || !a.still ? 0.25 + Math.sin(clock * 3 + a.beat) * 0.25 : 0, a.top ? wave * 2 : 0);
+  shape(a.color, a.pale); face(a.color, a.mood, a.pale, Math.sin(clock * 0.9 + a.beat * 5) > 0.985);
+  c.restore();
+}
+const actor = (color, x, y) => ({ color, x, y, size: 1, wide: 1, tall: 1, turn: 0, alpha: 1, mood: 'calm', still: true, beat: (x * 2 + y * 3) % 6 });
+
+function light() {
+  const free = new Set(state.giant ? [] : leavers(state));
+  state.cells.forEach((p, i) => { if (p) { const a = actors.get(p.id); a.free = free.has(i); a.pale = !a.free && !state.giant; } });
+}
+function open(n) {
+  run++; line.clear();
+  number = Math.max(1, Math.min(LEVELS.length, n));
+  document.getElementById('number').textContent = number;
+  end.className = '';
+  places = 5; state = start(LEVELS[number - 1], places); order = []; giant = aim = null; phase = 'play'; shake = 0;
+  actors = new Map(state.cells.filter(Boolean).map((p) => { const s = spot(p.id); return [p.id, actor(p.color, s.x, s.y)]; }));
+  layout(); light();
+}
+function sit(ids) {
+  order = ids;
+  ids.forEach((id, i) => { const a = actors.get(id); if (a.seated) line.to(a, seat(i), 0.18); });
+}
+async function leap(id) {
+  const a = actors.get(id), from = { x: a.x, y: a.y };
+  a.still = a.pale = false; a.top = true;
+  await line.run(0.36, (k) => {
+    const to = seat(Math.max(0, order.indexOf(id)));
+    a.x = from.x + (to.x - from.x) * k; a.y = from.y + (to.y - from.y) * k - Math.sin(k * Math.PI) * 1.3; a.turn = k === 1 ? 0 : Math.sin(k * Math.PI) * 0.3;
+  }, smooth);
+  a.seated = true; a.top = false;
+}
+let arriving = new Map();
+async function tapCell(cell) {
+  if (phase !== 'play') return;
+  const mine = run, r = tap(state, cell);
+  state = r.state;
+  for (const e of r.events) {
+    if (e.type === 'blocked') { const a = actors.get(e.id), x = a.x; line.run(0.35, (k) => (a.x = x + (k === 1 ? 0 : Math.sin(k * Math.PI * 5) * 0.12 * (1 - k)))); }
+    if (e.type === 'left') { sit(e.bench); arriving.set(e.id, leap(e.id)); light(); }
+    if (e.type === 'matched') {
+      phase = 'forming';
+      await Promise.all(e.ids.map((id) => arriving.get(id)));
+      if (mine !== run) return;
+      const mid = actors.get(e.ids[1]), at = { x: mid.x, y: mid.y - 0.8 };
+      await Promise.all(e.ids.map((id) => line.to(actors.get(id), { ...at, size: 0.7, turn: 3 }, 0.2)));
+      e.ids.forEach((id) => actors.delete(id));
+      sit(e.bench);
+      giant = Object.assign(actor(e.color, at.x, at.y), { still: false });
+      await line.to(giant, { ...skyPlace(), size: skySize() }, 0.35, springy);
+      if (mine !== run) return;
+      if (state.over) { theEnd('won'); return; }
+      phase = 'aim'; aimAt(Math.floor(state.h / 2) * state.w + Math.floor(state.w / 2));
+    }
+    if (e.type === 'won' && phase === 'play') { await arriving.get(r.events[0].id); if (mine === run) theEnd('won'); }
+    if (e.type === 'lost') { phase = 'over'; await arriving.get(r.events[0].id); if (mine === run) theEnd('lost'); }
+  }
+}
+function aimAt(cell) {
+  const m = spot(shadow(state, cell)[4]);
+  if (!aim) aim = { ...m, cell }; else line.to(aim, m, 0.08);
+  aim.cell = cell;
+  line.to(giant, { x: (m.x + (state.w - 1) / 2) / 2 }, 0.15);
+}
+async function land(cell) {
+  const mine = run, r = drop(state, cell), hit = r.events[0], m = spot(hit.cells[4]);
+  phase = 'landing'; aimAt(cell); state = r.state;
+  for (const id of hit.ids) actors.get(id).mood = 'wide';
+  await line.to(giant, { y: giant.y - 0.5, tall: 1.1, wide: 0.95 }, 0.2);
+  await line.to(giant, { x: m.x, y: m.y, size: 3.7 }, 0.2, speedUp);
+  if (mine !== run) return;
+  shake = 0.12 + hit.ids.length * 0.03; aim = null;
+  giant.wide = 1.35; giant.tall = 0.6; giant.mood = 'laugh';
+  line.freeze(0.06);
+  rings.push({ x: m.x, y: m.y + 1, at: 0, color: COLOR[giant.color] });
+  burst(m.x, m.y + 0.9, 10 + hit.ids.length * 4, 5 + hit.ids.length * 0.4);
+  hit.ids.forEach((id, i) => {
+    const a = actors.get(id), from = { x: a.x, y: a.y }, dx = from.x - m.x || (i % 2 ? 0.4 : -0.4), dy = from.y - m.y;
+    a.still = false; a.top = true; a.mood = 'laugh'; a.alpha = 1;
+    line.run(0.85, (k) => { a.x = from.x + dx * k * 4; a.y = from.y + dy * k * 1.5 - 5.5 * k + 9 * k * k; a.size = 1 + 0.5 * k; a.turn = dx * k * 7; a.alpha = k < 0.75 ? 1 : (1 - k) * 4; }).then(() => actors.delete(id));
+  });
+  line.to(giant, { wide: 1, tall: 1 }, 0.35, springy);
+  await line.wait(0.45);
+  if (mine !== run) return;
+  const g = giant; phase = state.over ? 'over' : 'play'; light();
+  await line.to(g, { y: -oy / S - 3, tall: 1.15, wide: 0.9 }, 0.45, speedUp);
+  if (mine !== run) return;
+  if (giant === g) giant = null;
+  if (state.over) theEnd('won');
+}
+function burst(x, y, count, speed) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2, v = speed * (0.4 + Math.random() * 0.8);
+    bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v * 0.7 - speed * 0.9, turn: a, spin: Math.random() * 12 - 6, size: 0.1 + Math.random() * 0.12, color: ['#F0524A', '#3D8BF2', '#FFC83D', '#43B85C', '#FFFFFF', '#FF8AD0'][i % 6], at: 0, long: 0.9 + Math.random() * 0.6 });
+  }
+}
+function theEnd(how) {
+  phase = 'over';
+  if (how === 'won') [0.1, 0.5, 0.9].forEach((x, i) => line.wait(i * 0.18 + 0.01).then(() => burst((x * W - ox) / S, 0, 34, 9)));
+  for (const a of actors.values()) if (a.seated) a.mood = 'laugh';
+  if (how === 'won' && giant) { const g = giant, y = g.y; g.mood = 'laugh'; line.run(6, (k) => { g.y = y - Math.abs(Math.sin(k * 30)) * 0.5; g.turn = Math.sin(k * 30) * 0.2; }); }
+  if (how === 'lost') order.forEach((id, i) => { const a = actors.get(id), x = a.x, y = a.y; line.run(0.8, (k) => { a.x = x + (i - 2) * 0.2 * k; a.y = y - Math.sin(k * Math.PI) * 0.9; a.turn = (i % 2 ? 1 : -1) * k * Math.PI * 2; }); });
+  end.innerHTML = how === 'won' ? '&#9654;' : '&#8635;';
+  end.style.background = how === 'won' ? '#43B85C' : '#3D8BF2';
+  end.onclick = () => open(how === 'won' ? number + 1 : number);
+  end.className = 'on';
+}
+
+// ---- touches: the first finger only ----
+let finger = null, aiming = false;
+const cellAt = (e) => {
+  const b = canvas.getBoundingClientRect(), x = Math.round((e.clientX - b.left - ox) / S), y = Math.round((e.clientY - b.top - oy) / S);
+  return x < 0 || y < 0 || x >= state.w || y >= state.h ? null : y * state.w + x;
+};
+canvas.addEventListener('pointerdown', (e) => {
+  if (finger !== null) return;
+  finger = e.pointerId; aiming = phase === 'aim'; canvas.setPointerCapture(finger);
+  const cell = cellAt(e);
+  if (cell === null) return;
+  if (aiming) aimAt(cell); else tapCell(cell);
+});
+canvas.addEventListener('pointermove', (e) => { if (e.pointerId === finger && aiming && phase === 'aim') { const cell = cellAt(e); if (cell !== null && cell !== aim.cell) aimAt(cell); } });
+canvas.addEventListener('pointerup', (e) => { if (e.pointerId !== finger) return; finger = null; const cell = cellAt(e); if (aiming && phase === 'aim' && cell !== null) land(cell); });
+canvas.addEventListener('pointercancel', (e) => { if (e.pointerId === finger) finger = null; });
+document.getElementById('back').onclick = () => open(number - 1);
+document.getElementById('next').onclick = () => open(number + 1);
+addEventListener('resize', layout);
+document.querySelectorAll('.theme').forEach((b, i) => {
+  b.style.background = `linear-gradient(${THEMES[i].top}, ${THEMES[i].low})`;
+  b.onclick = () => { theme = THEMES[i]; document.querySelectorAll('.theme').forEach((o) => o.classList.toggle('on', o === b)); };
+});
+
+function background() {
+  const g = c.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, theme.top); g.addColorStop(1, theme.low);
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  // Big soft shapes drift slowly behind everything.
+  [['r', 0.1, 0.13, 1.5], ['g', 0.9, 0.2, 1.9], ['b', 0.05, 0.42, 1.2], ['y', 0.95, 0.52, 1.4], ['g', 0.12, 0.8, 1.6], ['r', 0.88, 0.9, 2]].forEach(([k, x, y, s], i) => {
+    c.save();
+    c.translate(W * x + Math.sin(clock * 0.3 + i) * 14, H * y + Math.cos(clock * 0.25 + i * 2) * 18);
+    c.rotate(Math.sin(clock * 0.2 + i) * 0.35); c.scale(s * 80, s * 80); c.globalAlpha = 0.13;
+    c.beginPath(); path(k); c.closePath(); c.fillStyle = '#fff'; c.fill();
+    c.restore();
+  });
+}
+function card(x, y, w, h, r) {
+  c.beginPath(); c.roundRect(x, y + S * 0.08, w, h, r); c.fillStyle = 'rgba(40,20,90,.18)'; c.fill();
+  c.beginPath(); c.roundRect(x, y, w, h, r); c.fillStyle = '#fff'; c.fill();
+}
+let last = performance.now();
+function frame(now) {
+  const dt = Math.max(0, (now - last) / 1000); last = now; clock += Math.min(dt, 0.05);
+  line.update(dt);
+  background();
+  c.save();
+  c.translate(Math.sin(clock * 71) * shake * S, Math.sin(clock * 93) * shake * S);
+  shake = shake < 0.004 ? 0 : shake * Math.exp(-dt * 7);
+  card(ox - 0.62 * S, oy - 0.62 * S, (state.w + 0.24) * S, (state.h + 0.24) * S, S * 0.4);
+  const a0 = seat(0);
+  card(ox + (a0.x - 0.56) * S, oy + (a0.y - 0.56) * S, (places + 0.12) * S, 1.12 * S, S * 0.56);
+  for (let i = 0; i < places; i++) { const p = seat(i); c.beginPath(); c.arc(ox + p.x * S, oy + p.y * S, S * 0.44, 0, 7); c.fillStyle = places - order.length === 1 && state.over !== 'won' ? '#FFC9C4' : theme.slot; c.fill(); }
+  const all = [...actors.values()];
+  for (const a of all) if (a.still) { const up = a.free ? Math.abs(Math.sin(clock * 3 + a.beat)) : 0; a.tall = 1 + up * 0.07; a.wide = 1 - up * 0.04; }
+  for (const a of all) if (!a.top) drawOne(a);
+  if (aim) { c.beginPath(); c.roundRect(ox + (aim.x - 1.47) * S, oy + (aim.y - 1.47) * S, 2.94 * S, 3.0 * S, S * 0.4); c.fillStyle = 'rgba(43,43,58,.2)'; c.fill(); c.lineWidth = S * 0.06; c.strokeStyle = COLOR[giant.color]; c.stroke(); }
+  rings = rings.filter((r) => (r.at += dt) < 0.5);
+  for (const r of rings) { const k = r.at / 0.5; c.beginPath(); c.ellipse(ox + r.x * S, oy + r.y * S, S * (1.2 + k * 3), S * (0.5 + k * 1.3), 0, 0, 7); c.globalAlpha = 1 - k; c.strokeStyle = r.color; c.lineWidth = S * 0.16 * (1 - k) + 1; c.stroke(); c.globalAlpha = 1; }
+  if (giant) { if (phase === 'aim') giant.tall = 1 + Math.sin(clock * 4) * 0.03; drawOne(giant); }
+  for (const a of all) if (a.top) drawOne(a);
+  bits = bits.filter((b) => (b.at += dt) < b.long);
+  for (const b of bits) {
+    b.vy += 14 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.turn += b.spin * dt;
+    c.save(); c.translate(ox + b.x * S, oy + b.y * S); c.rotate(b.turn); c.globalAlpha = Math.min(1, (b.long - b.at) * 4); c.fillStyle = b.color;
+    c.beginPath(); c.roundRect((-b.size / 2) * S, (-b.size / 2) * S, b.size * S, b.size * S * 0.7, b.size * S * 0.25); c.fill(); c.restore();
+  }
+  c.restore();
+  requestAnimationFrame(frame);
+}
+layout(); open(1); requestAnimationFrame(frame);
+
+</script>
+</body>
+</html>
